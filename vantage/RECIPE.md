@@ -18,7 +18,7 @@ A card-based dark layout for Herdr App with the **Aura Soft Dark** theme, a roun
 
 ## How it behaves
 
-- Clicking a PR badge on any agent row opens a popup listing all PRs for that agent sorted `OPEN` → `MERGED` → `CLOSED` with repo, number, title, state, and CI dot. Clicking any PR opens its URL in the default browser via `open`.
+- Clicking a PR badge on any agent row opens a scrollable popup listing PRs for that agent sorted `OPEN` → `MERGED` → `CLOSED` (with an **Open / All** filter defaulting to Open when open PRs exist), repo, number, title, state badge, CI status badge (`CI passed` / `CI running` / `CI failed`), click-to-open in the default browser (`cx.open_url`), and a per-row **Copy** button (`cx.write_to_clipboard`).
 - Clicking `+` on a repo group header in **Spaces** selects the active/first space in that repo and runs `tab.new`, avoiding duplicate repo spaces.
 - `vantage-agents` syncs titles and PR status off the UI thread on startup, every 45 seconds while focused, 2.5 seconds after any agent finishes a turn, and when clicking the refresh icon. Results are cached in `localStorage` and shared to `vantage-spaces` and `vantage-tabs` via `shared("vantage.agentsMeta")`.
 
@@ -39,7 +39,6 @@ A card-based dark layout for Herdr App with the **Aura Soft Dark** theme, a roun
   - Read-only SQLite access to `~/.gemini/antigravity-cli/conversation_summaries.db` and read-only scans of `~/.claude/projects/*/*.jsonl` and `~/.gemini/antigravity-cli/brain/*/transcript.jsonl`
   - Read-only `git` (`status --porcelain=v2 --branch`, `rev-parse`, `remote get-url`)
   - `gh` (`api graphql`, `pr list`)
-  - `open` (only when clicking a PR in the PR popover)
 
 ## Done when
 

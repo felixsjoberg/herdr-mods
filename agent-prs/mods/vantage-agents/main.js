@@ -159,7 +159,14 @@ export function summarizePrs(prs) {
 
 export default class VantageAgents extends View {
   init(_props, cx) {
-    if (props()?.sortMenu || props()?.prMenu) return;
+    if (props()?.sortMenu) return;
+    if (props()?.prMenu) {
+      const prs = Array.isArray(props().prMenu?.prs) ? props().prMenu.prs : [];
+      const hasOpen = prs.some((p) => p.state === "OPEN");
+      this.prFilter = hasOpen ? "open" : "all";
+      this.copiedKey = null;
+      return;
+    }
     this.folded = new Set();
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
@@ -299,10 +306,52 @@ export default class VantageAgents extends View {
 
   prMenu(t) {
     const info = props().prMenu ?? {};
-    const prs = Array.isArray(info.prs) ? info.prs : [];
-    const summary = summarizePrs(prs);
+    const rawPrs = Array.isArray(info.prs) ? info.prs : [];
+    const stateOrder = { OPEN: 0, MERGED: 1, CLOSED: 2 };
+    const allPrs = [...rawPrs].sort(
+      (a, b) =>
+        (stateOrder[a.state] ?? 3) - (stateOrder[b.state] ?? 3) ||
+        Number(Boolean(a.isDraft)) - Number(Boolean(b.isDraft)) ||
+        (b.number ?? 0) - (a.number ?? 0),
+    );
+    const summary = summarizePrs(allPrs);
+    const openPrs = allPrs.filter((p) => p.state === "OPEN");
+    const showFilter = openPrs.length > 0 && openPrs.length < allPrs.length;
+    const filter = showFilter ? (this.prFilter ?? "open") : "all";
+    const visible = filter === "open" ? openPrs : allPrs;
+    const listHeight = Math.min(340, Math.max(52, visible.length * 48));
+
+    const filterPill = (id, label) => {
+      const active = filter === id;
+      return div()
+        .id(`pr-filter-${id}`)
+        .px(7)
+        .h(22)
+        .flex()
+        .items_center()
+        .rounded(6)
+        .cursor_pointer()
+        .text_size(11)
+        .font_medium()
+        .text_color(active ? t.foreground : t.dim)
+        .when(active, (el) => el.bg(t.selected))
+        .when(!active, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => {
+          this.prFilter = id;
+          cx.notify();
+        })
+        .child(label);
+    };
+
+    const summaryParts = [];
+    if (summary) {
+      if (summary.open > 0) summaryParts.push(`${summary.open} open`);
+      if (summary.merged > 0) summaryParts.push(`${summary.merged} merged`);
+      if (summary.closed > 0) summaryParts.push(`${summary.closed} closed`);
+    }
+
     return v_flex()
-      .size_full()
+      .w_full()
       .p(8)
       .gap(6)
       .bg(t.popover)
@@ -314,6 +363,9 @@ export default class VantageAgents extends View {
           .gap(8)
           .items_center()
           .justify_between()
+          .border_b(1)
+          .border_color(t.border)
+          .pb(8)
           .child(
             v_flex()
               .flex_1()
@@ -325,21 +377,34 @@ export default class VantageAgents extends View {
                   div()
                     .text_size(11)
                     .text_color(t.dim)
-                    .child(`${summary.total} PR${summary.total === 1 ? "" : "s"} · ${summary.open} open · ${summary.merged} merged`),
+                    .child(`${summary.total} PR${summary.total === 1 ? "" : "s"} · ${summaryParts.join(" · ")}`),
                 ),
               ),
+          )
+          .when(showFilter, (el) =>
+            el.child(
+              h_flex()
+                .flex_none()
+                .gap(3)
+                .items_center()
+                .child(filterPill("open", `Open (${openPrs.length})`))
+                .child(filterPill("all", `All (${allPrs.length})`)),
+            ),
           ),
       )
       .child(
         v_flex()
           .id("pr-popup-list")
-          .flex_1()
+          .w_full()
+          .h(listHeight)
           .min_h(0)
+          .flex_shrink(1)
+          .pr(6)
           .gap(2)
           .overflow_y_scrollbar()
           .mode("always")
           .children(
-            prs.map((pr, idx) => {
+            visible.map((pr, idx) => {
               const color =
                 pr.state === "OPEN"
                   ? pr.isDraft
@@ -354,27 +419,35 @@ export default class VantageAgents extends View {
                   : pr.state === "MERGED"
                     ? "mods/vantage-agents/icons/pr-merged.svg"
                     : "mods/vantage-agents/icons/pr-closed.svg";
-              const ciColor =
-                pr.ci === "FAILURE" || pr.ci === "ERROR"
-                  ? CI_FAIL_COLOR
-                  : pr.ci === "PENDING" || pr.ci === "EXPECTED"
-                    ? CI_PENDING_COLOR
-                    : pr.ci === "SUCCESS"
-                      ? PR_OPEN_COLOR
-                      : null;
+              const ciInfo =
+                pr.state !== "OPEN"
+                  ? null
+                  : pr.ci === "FAILURE" || pr.ci === "ERROR"
+                    ? { color: CI_FAIL_COLOR, label: "CI failed" }
+                    : pr.ci === "PENDING" || pr.ci === "EXPECTED"
+                      ? { color: CI_PENDING_COLOR, label: "CI running" }
+                      : pr.ci === "SUCCESS"
+                        ? { color: PR_OPEN_COLOR, label: "CI passed" }
+                        : null;
               const stateLabel =
                 pr.state === "OPEN" ? (pr.isDraft ? "Draft" : "Open") : pr.state === "MERGED" ? "Merged" : "Closed";
+              const key = `${pr.repo ?? pr.shortRepo}#${pr.number}`;
+              const isCopied = this.copiedKey === key;
+
               return h_flex()
                 .id(`pr-item-${idx}-${pr.number}`)
+                .w_full()
                 .px(8)
                 .py(6)
                 .gap(8)
                 .rounded(7)
+                .flex_none()
                 .items_center()
                 .cursor_pointer()
                 .hover((el) => el.bg(t.hover))
-                .on_click(() => {
-                  if (pr.url) exec("open", [pr.url]);
+                .tooltip(pr.url ? `Open on GitHub: ${pr.url}` : pr.title || `PR #${pr.number}`)
+                .on_click((_e, cx) => {
+                  if (pr.url) cx.open_url(pr.url);
                   closeOverlay(props().overlay);
                 })
                 .child(svg(iconPath).size(14).flex_none().text_color(color))
@@ -382,7 +455,7 @@ export default class VantageAgents extends View {
                   v_flex()
                     .flex_1()
                     .min_w(0)
-                    .gap(1)
+                    .gap(2)
                     .child(div().truncate().text_color(t.foreground).child(pr.title || `PR #${pr.number}`))
                     .child(
                       h_flex()
@@ -391,11 +464,60 @@ export default class VantageAgents extends View {
                         .text_size(11)
                         .text_color(t.dim)
                         .child(div().truncate().child(`${pr.shortRepo} #${pr.number}`))
-                        .child(div().flex_none().text_color(color).child(stateLabel))
-                        .when(Boolean(ciColor) && pr.state === "OPEN", (el) =>
-                          el.child(div().size(6).rounded(3).flex_none().bg(ciColor)),
+                        .child(
+                          div()
+                            .flex_none()
+                            .px(5)
+                            .py(1)
+                            .rounded(4)
+                            .bg(color + "22")
+                            .text_size(10)
+                            .font_medium()
+                            .text_color(color)
+                            .child(stateLabel),
+                        )
+                        .when(Boolean(ciInfo), (el) =>
+                          el.child(
+                            h_flex()
+                              .flex_none()
+                              .gap(3)
+                              .items_center()
+                              .child(div().size(6).rounded(3).flex_none().bg(ciInfo.color))
+                              .child(div().text_size(10).text_color(ciInfo.color).child(ciInfo.label)),
+                          ),
                         ),
                     ),
+                )
+                .when(Boolean(pr.url), (el) =>
+                  el.child(
+                    div()
+                      .id(`pr-copy-${idx}-${pr.number}`)
+                      .flex_none()
+                      .px(6)
+                      .h(22)
+                      .flex()
+                      .items_center()
+                      .rounded(5)
+                      .cursor_pointer()
+                      .text_size(10.5)
+                      .text_color(isCopied ? PR_OPEN_COLOR : t.dim)
+                      .bg(isCopied ? PR_OPEN_COLOR + "22" : t.hover)
+                      .hover((s) => s.bg(t.selected).text_color(t.foreground))
+                      .tooltip("Copy PR URL")
+                      .on_click((_e, cx) => {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(pr.url);
+                        this.copiedKey = key;
+                        cx.notify();
+                        cx.timer.after(1500, (cx) => {
+                          if (this.copiedKey === key) {
+                            this.copiedKey = null;
+                            cx.notify();
+                          }
+                        });
+                      })
+                      .child(isCopied ? "Copied" : "Copy"),
+                  ),
                 );
             }),
           ),
@@ -514,12 +636,11 @@ export default class VantageAgents extends View {
       .tooltip(summary.tooltip)
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        const height = Math.min(360, Math.max(120, 64 + prs.length * 44));
         openOverlay({
           mod: "vantage-agents",
           kind: "popup",
-          width: 370,
-          height,
+          width: 440,
+          height: 430,
           props: { prMenu: { address: a.address, title: displayTitle, prs } },
         });
       })

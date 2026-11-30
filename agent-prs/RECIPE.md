@@ -12,7 +12,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/felixs
 
 ## What it runs
 
-Runs `mods/vantage-agents/sync-agents-meta.py` (off the UI thread every 45s while active and after turns complete) using `hc`, `lsof`, read-only `git`, read-only local session files (`~/.claude/projects/*/*.jsonl`, `~/.gemini/antigravity-cli/`), and a single batched `gh api graphql` call. Clicking a PR runs `open <url>`.
+Runs `mods/vantage-agents/sync-agents-meta.py` (off the UI thread every 45s while active and after turns complete) using `hc`, `lsof`, read-only `git`, read-only local session files (`~/.claude/projects/*/*.jsonl`, `~/.gemini/antigravity-cli/`), and a single batched `gh api graphql` call. The PR popover defaults to **Open** PRs with an **Open / All** filter, state and CI badges, click-to-open via `cx.open_url`, and a **Copy** button for each PR URL.
 
 ## Integration
 
