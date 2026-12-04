@@ -45,7 +45,7 @@ with open(dst, "w", encoding="utf-8") as f:
 PY
 
 # Copy all Vantage mods
-for mod in vantage-agents vantage-spaces vantage-tabs; do
+for mod in vantage-agents vantage-spaces vantage-tabs vantage-pane vantage-toast; do
   rm -rf "$HOME_DIR/mods/$mod"
   cp -R "$REPO_DIR/vantage/mods/$mod" "$HOME_DIR/mods/$mod"
 done
@@ -76,7 +76,7 @@ fi
 # Run herdr-app check on all three mods
 herdr_bin="$(command -v herdr-app || echo "$HOME/.local/bin/herdr-app")"
 if [ -x "$herdr_bin" ]; then
-  for mod in vantage-agents vantage-spaces vantage-tabs; do
+  for mod in vantage-agents vantage-spaces vantage-tabs vantage-pane vantage-toast; do
     "$herdr_bin" check "$HOME_DIR/mods/$mod"
   done
 fi

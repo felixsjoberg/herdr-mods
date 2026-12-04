@@ -119,7 +119,7 @@
                 "pane": {
                   "header": {
                     "content": {
-                      "mod": "pane"
+                      "mod": "vantage-pane"
                     },
                     "reveal": "always",
                     "height": 30,
@@ -224,5 +224,6 @@
     24,
     24
   ],
-  "preview": "layouts/vantage.svg"
+  "preview": "layouts/vantage.svg",
+  "toast": "vantage-toast"
 }

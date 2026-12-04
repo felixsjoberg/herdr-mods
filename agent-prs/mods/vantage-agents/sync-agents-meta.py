@@ -299,6 +299,48 @@ def fetch_pr_details_graphql(pr_keys: list[tuple[str, str, int]]) -> dict[tuple[
     return results
 
 
+def claude_model_context(fg_pid: Any) -> dict[str, Any] | None:
+    """Model and context of the Claude Code session running as fg_pid: ~/.claude/sessions/<pid>.json
+    names the session; its transcript's last main-thread assistant reply has the model and usage."""
+    if not isinstance(fg_pid, int):
+        return None
+    try:
+        with open(os.path.join(HOME, ".claude", "sessions", f"{fg_pid}.json"), encoding="utf-8") as fh:
+            sid = json.load(fh).get("sessionId")
+    except Exception:
+        return None
+    if not sid:
+        return None
+    paths = glob.glob(os.path.join(HOME, ".claude", "projects", "*", f"{sid}.jsonl"))
+    if not paths:
+        return None
+    try:
+        with open(paths[0], "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 512 * 1024))
+            lines = fh.read().decode("utf-8", "ignore").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if '"usage"' not in line or '"assistant"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        msg = d.get("message") or {}
+        model = msg.get("model")
+        if d.get("isSidechain") or not model or model.startswith("<"):
+            continue
+        u = msg.get("usage") or {}
+        used = sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        # Claude Code doesn't record the window: 1M for [1m] or 5.x+ models (as Over9k does), else 200k.
+        major = re.search(r"-(\d+)(?:-\d+)?(?:\[|$|-\d{8})", model)
+        window = 1_000_000 if "[1m]" in model or (major and int(major.group(1)) >= 5) else 200_000
+        return {"model": model, "contextLeft": max(0, round(100 - used * 100 / window))}
+    return None
+
+
 def main() -> None:
     details = get_live_agents()
     if not details:
@@ -317,6 +359,7 @@ def main() -> None:
     branch_cache: dict[str, set[tuple[str, str, int]]] = {}
 
     agent_titles: dict[str, str] = {}
+    agent_ctx: dict[str, dict[str, Any]] = {}
     agent_pr_keys: dict[str, set[tuple[str, str, int]]] = {}
     all_pr_keys: set[tuple[str, str, int]] = set()
 
@@ -340,6 +383,9 @@ def main() -> None:
             else:
                 pr_keys.update(extract_terminal_scrollback_prs(addr))
         elif app == "claude-code":
+            ctx = claude_model_context(fg_pid)
+            if ctx:
+                agent_ctx[addr] = ctx
             if raw_title and raw_title.lower() not in {"claude", "claude code"}:
                 resolved_title = raw_title
             encoded = encode_claude_cwd(cwd) if cwd else ""
@@ -394,6 +440,7 @@ def main() -> None:
         agents_out[addr] = {
             "title": agent_titles.get(addr) or None,
             "prs": prs,
+            **agent_ctx.get(addr, {}),
         }
 
     print(json.dumps({"updatedAt": int(time.time() * 1000), "agents": agents_out}, ensure_ascii=False))

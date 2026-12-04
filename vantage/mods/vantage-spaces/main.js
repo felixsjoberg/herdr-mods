@@ -1,10 +1,9 @@
-// Vantage Spaces: repo-grouped Spaces sidebar.
-// Spaces sharing a repository/name collapse cleanly under ONE repo header (showing avatar,
-// repo name, once-only git branch/ahead-behind pill, count, and a "+" new-tab button),
-// with each space listed underneath by its real task title, split/tab indicator, and PR badge.
-// Repos with only 1 space render as a compact single card row without a redundant header.
+// Vantage Spaces: Spaces sidebar, one entry per space (spaces in the same repo stay separate).
+// A space with several tabs shows a header (avatar, name, git pill, tab count, "+" new tab, fold)
+// with its tabs listed underneath by real task title, split count, and PR badge.
+// A space with one tab renders as a single card row with its task title.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
   spaces,
@@ -72,6 +71,12 @@ function isGenericTitle(text) {
   return false;
 }
 
+// "claude-opus-5-5" -> "Opus 5.5".
+function modelName(id) {
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id ?? "");
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : id ?? null;
+}
+
 function rollupSpacePrs(spaceAgents, metaAgents) {
   const seen = new Map();
   for (const a of spaceAgents) {
@@ -116,6 +121,34 @@ function spaceSubtitle(w, spaceAgents, metaAgents) {
   return null;
 }
 
+function tabTitle(tb, tabAgents, tabPanes, metaAgents) {
+  if (tb.named && tb.name && !/^\d+$/.test(tb.name)) return tb.name;
+  for (const a of tabAgents) {
+    const mt = metaAgents[a.address]?.title;
+    if (mt && !isGenericTitle(mt)) return mt;
+    const live = clean(a.title);
+    if (!isGenericTitle(live)) return live;
+  }
+  for (const p of tabPanes) {
+    const live = p.name || clean(p.title);
+    if (!isGenericTitle(live)) return live;
+  }
+  return `Tab ${tb.index}`;
+}
+
+// Agent panes in a tab, each with its conversation title (session title, else live title, else program).
+function conversations(tabPanes, ags, metaAgents) {
+  return tabPanes
+    .filter((p) => p.program?.agent)
+    .map((p) => {
+      const addr = ags.find((a) => a.pane === p.pane)?.address;
+      const mt = addr ? metaAgents[addr]?.title : null;
+      const live = clean(p.title);
+      const title = p.name || (!isGenericTitle(mt) && mt) || (!isGenericTitle(live) && live) || p.program?.name || "Agent";
+      return { p, title };
+    });
+}
+
 export default class VantageSpaces extends View {
   init(_props, cx) {
     this.git = {};
@@ -134,7 +167,7 @@ export default class VantageSpaces extends View {
     this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
     for (const state of Object.values(this.reconnecting)) state.busy = false;
     this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
-    this.foldedRepos = new Set(JSON.parse(localStorage.getItem("vantage.foldedRepos") ?? "[]"));
+    this.foldedSpaces = new Set(JSON.parse(localStorage.getItem("vantage.foldedSpaces") ?? "[]"));
 
     if (checking()) return;
 
@@ -308,27 +341,6 @@ export default class VantageSpaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`↓${g.behind}`)));
   }
 
-  groupByRepo(items) {
-    const groups = [];
-    const byKey = new Map();
-    for (const item of items) {
-      const repoKey = `${item.w.machine ?? "local"}::${item.w.name || item.g?.name || item.w.id}`;
-      let group = byKey.get(repoKey);
-      if (!group) {
-        group = {
-          key: repoKey,
-          name: item.w.name || item.g?.name || "Workspace",
-          lead: item,
-          items: [],
-        };
-        byKey.set(repoKey, group);
-        groups.push(group);
-      }
-      group.items.push(item);
-    }
-    return groups;
-  }
-
   prPill(prSummary) {
     if (!prSummary) return null;
     return h_flex()
@@ -342,172 +354,53 @@ export default class VantageSpaces extends View {
       .when(prSummary.ciFailed, (el) => el.child(div().size(5).rounded(3).flex_none().bg(CI_FAIL_COLOR)));
   }
 
-  singleRow(item, t, ps, ags, metaAgents) {
+  spaceWithTabs(item, t, ps, ags, metaAgents) {
     const { w, g } = item;
-    const on = w.active;
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : MARK[color] ?? t[color];
-
-    const tabIds = new Set((w.tabs ?? []).map((tb) => tb.id));
-    const paneCount = ps.filter((p) => tabIds.has(p.tab)).length;
-    const tabCount = (w.tabs ?? []).length;
-    const hasSplits = paneCount > tabCount;
-    const spaceAgents = ags.filter((a) => a.space === w.id);
-    let subtitle = spaceSubtitle(w, spaceAgents, metaAgents);
-    if (subtitle && subtitle.toLowerCase() === (w.name ?? "").toLowerCase()) subtitle = null;
-
+    const folded = this.foldedSpaces.has(w.id);
     const pill = this.gitPill(g, w.name, t);
-    const prSummary = rollupSpacePrs(spaceAgents, metaAgents);
-    const hasSecondLine = Boolean(subtitle || pill);
-    const isHovered = this.hovered === w.id;
-
-    return v_flex()
-      .id(`space-${w.id}`)
-      .px(8)
-      .h(hasSecondLine ? 46 : 32)
-      .flex_none()
-      .my(1.5)
-      .justify_center()
-      .rounded(8)
-      .cursor_pointer()
-      .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_hover((over, cx) => {
-        if (over) this.hovered = w.id;
-        else if (this.hovered === w.id) this.hovered = null;
-        cx.notify();
-      })
-      .on_click(() => run("space.select", { id: w.id }))
-      .on_mouse_down("right", () => this.menu(w))
-      .child(
-        h_flex()
-          .gap(7)
-          .items_center()
-          .child(
-            h_flex()
-              .size(18)
-              .flex_none()
-              .rounded(5)
-              .bg(fill)
-              .items_center()
-              .justify_center()
-              .text_size(10.5)
-              .font_bold()
-              .text_color("#ffffff")
-              .child([...w.name][0]?.toUpperCase() ?? "?"),
-          )
-          .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(w.name))
-          .when(hasSplits && !isHovered, (el) =>
-            el.child(
-              h_flex()
-                .flex_none()
-                .gap(2)
-                .items_center()
-                .text_size(10)
-                .text_color(t.dim)
-                .child(svg("mods/vantage-spaces/icons/split.svg").size(10).flex_none().text_color(t.dim))
-                .child(String(paneCount)),
-            ),
-          )
-          .when(!hasSplits && tabCount > 1 && !isHovered, (el) =>
-            el.child(div().flex_none().text_size(10).text_color(t.dim).child(`${tabCount}t`)),
-          )
-          .when(Boolean(prSummary) && !isHovered, (el) => el.child(this.prPill(prSummary)))
-          .when(isHovered, (el) =>
-            el.child(
-              div()
-                .id(`space-newtab-${w.id}`)
-                .size(18)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(4)
-                .text_color(t.dim)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.raised).text_color(t.foreground))
-                .tooltip(`New tab in ${w.name}`)
-                .on_click((_e, cx) => {
-                  cx.stop_propagation();
-                  run("space.select", { id: w.id });
-                  run("tab.new", {});
-                })
-                .child(svg("mods/workspace-chrome/plus.svg").size(11)),
-            ),
-          ),
-      )
-      .when(hasSecondLine, (el) =>
-        el.child(
-          h_flex()
-            .min_w(0)
-            .mt(2)
-            .gap(6)
-            .items_center()
-            .pl(25)
-            .when(Boolean(subtitle), (el) =>
-              el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(subtitle)),
-            )
-            .when(Boolean(pill), (el) => el.child(pill)),
-        ),
-      );
-  }
-
-  repoGroup(group, t, ps, ags, metaAgents) {
-    const lead = group.lead;
-    const colors = shared("space.colors") ?? {};
-    const color = colors[lead.w.id] ?? "ansi4";
-    const fill = color.startsWith("#") ? color : MARK[color] ?? t[color];
-    const folded = this.foldedRepos.has(group.key);
-    const activeInGroup = group.items.find((it) => it.w.active) ?? lead;
-    const pill = this.gitPill(activeInGroup.g ?? lead.g, group.name, t);
-
-    // Rolled-up PR summary when folded
-    const allGroupAgents = ags.filter((a) => group.items.some((it) => it.w.id === a.space));
-    const groupPrSummary = folded ? rollupSpacePrs(allGroupAgents, metaAgents) : null;
+    const spaceAgents = ags.filter((a) => a.space === w.id);
+    const spacePrs = folded ? rollupSpacePrs(spaceAgents, metaAgents) : null;
+    const tabs = w.tabs ?? [];
 
     const head = h_flex()
-      .id(`repo-group-${group.key}`)
+      .id(`space-${w.id}`)
       .px(8)
-      .h(28)
+      .h(30)
       .mt(3)
       .flex_none()
       .gap(6)
       .items_center()
       .rounded(7)
       .cursor_pointer()
+      .when(w.active && folded, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .on_hover((over, cx) => {
-        if (over) this.hoveredGroup = group.key;
-        else if (this.hoveredGroup === group.key) this.hoveredGroup = null;
-        cx.notify();
-      })
-      .on_click((_e, cx) => {
-        folded ? this.foldedRepos.delete(group.key) : this.foldedRepos.add(group.key);
-        localStorage.setItem("vantage.foldedRepos", JSON.stringify([...this.foldedRepos]));
-        cx.notify();
-      })
+      .on_click(() => run("space.select", { id: w.id }))
+      .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .size(17)
+          .size(18)
           .flex_none()
           .rounded(5)
           .bg(fill)
           .items_center()
           .justify_center()
-          .text_size(10)
+          .text_size(10.5)
           .font_bold()
           .text_color("#ffffff")
-          .child([...group.name][0]?.toUpperCase() ?? "?"),
+          .child([...w.name][0]?.toUpperCase() ?? "?"),
       )
-      .child(div().min_w(0).truncate().font_medium().text_color(t.foreground).child(group.name))
+      .children(this.nameEl(item, t))
       .when(Boolean(pill), (el) => el.child(pill))
       .child(div().flex_1())
-      .when(Boolean(groupPrSummary), (el) => el.child(this.prPill(groupPrSummary)))
-      .when(!folded, (el) => el.child(div().text_size(10.5).text_color(t.dim).child(String(group.items.length))))
+      .when(folded && Boolean(this.statusMark(w.status, t)), (el) => el.child(this.statusMark(w.status, t)))
+      .when(Boolean(spacePrs), (el) => el.child(this.prPill(spacePrs)))
+      .child(div().text_size(10.5).text_color(t.dim).child(String(tabs.length)))
       .child(
         div()
-          .id(`repo-newtab-${group.key}`)
+          .id(`space-newtab-${w.id}`)
           .size(18)
           .flex_none()
           .flex()
@@ -517,79 +410,185 @@ export default class VantageSpaces extends View {
           .text_color(t.dim)
           .cursor_pointer()
           .hover((s) => s.bg(t.raised).text_color(t.foreground))
-          .tooltip(`New tab in ${group.name}`)
+          .tooltip(`New tab in ${w.name}`)
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            run("space.select", { id: activeInGroup.w.id });
+            run("space.select", { id: w.id });
             run("tab.new", {});
           })
           .child(svg("mods/workspace-chrome/plus.svg").size(11)),
       )
-      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
+      .child(
+        div()
+          .id(`space-fold-${w.id}`)
+          .size(18)
+          .flex_none()
+          .flex()
+          .items_center()
+          .justify_center()
+          .rounded(4)
+          .cursor_pointer()
+          .hover((s) => s.bg(t.raised))
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            folded ? this.foldedSpaces.delete(w.id) : this.foldedSpaces.add(w.id);
+            localStorage.setItem("vantage.foldedSpaces", JSON.stringify([...this.foldedSpaces]));
+            cx.notify();
+          })
+          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).text_color(t.dim)),
+      );
 
     if (folded) return [head];
 
-    const children = group.items.map((item, idx) => {
-      const { w, g } = item;
-      const on = w.active;
-      const tabIds = new Set((w.tabs ?? []).map((tb) => tb.id));
-      const paneCount = ps.filter((p) => tabIds.has(p.tab)).length;
-      const tabCount = (w.tabs ?? []).length;
-      const hasSplits = paneCount > tabCount;
-      const spaceAgents = ags.filter((a) => a.space === w.id);
-      const subtitle =
-        spaceSubtitle(w, spaceAgents, metaAgents) ||
-        (g?.branch && g.branch !== "main" && g.branch !== "master" ? g.branch : null) ||
-        (w.folder && base(w.folder) !== group.name ? base(w.folder) : `Session ${idx + 1}`);
-      const prSummary = rollupSpacePrs(spaceAgents, metaAgents);
-
-      return h_flex()
-        .id(`space-${w.id}`)
-        .ml(16)
-        .pl(10)
-        .pr(7)
-        .h(27)
-        .flex_none()
-        .gap(6)
-        .items_center()
-        .rounded_r(7)
-        .border_l(1.5)
-        .border_color(on ? t.accent : t.border)
-        .cursor_pointer()
-        .when(on, (el) => el.bg(t.selected))
-        .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .tooltip(`${group.name} · ${subtitle}`)
-        .on_click(() => run("space.select", { id: w.id }))
-        .on_mouse_down("right", () => this.menu(w))
-        .child(
-          div()
-            .flex_1()
-            .min_w(0)
-            .truncate()
-            .text_size(12)
-            .text_color(on ? t.foreground : t.muted)
-            .child(subtitle),
-        )
-        .when(hasSplits, (el) =>
-          el.child(
-            h_flex()
-              .flex_none()
-              .gap(2)
-              .items_center()
-              .text_size(10)
-              .text_color(t.dim)
-              .tooltip(`${paneCount} split panes`)
-              .child(svg("mods/vantage-spaces/icons/split.svg").size(10).flex_none().text_color(t.dim))
-              .child(String(paneCount)),
+    const children = tabs.flatMap((tb) => {
+      const on = w.active && tb.active;
+      const tabAgents = spaceAgents.filter((a) => a.tab === tb.id);
+      const tabPanes = ps.filter((p) => p.tab === tb.id);
+      const select = () => {
+        run("space.select", { id: w.id });
+        run("tab.select", { id: tb.id });
+      };
+      const convs = tb.named ? [] : conversations(tabPanes, ags, metaAgents);
+      if (convs.length < 2) {
+        const agentPane = tabPanes.find((p) => p.program?.agent);
+        const addr = ags.find((a) => a.pane === agentPane?.pane)?.address ?? tabAgents[0]?.address;
+        return [
+          this.tabRow(t, w, {
+            id: `tab-${tb.id}`,
+            on,
+            bright: on,
+            title: tabTitle(tb, tabAgents, tabPanes, metaAgents),
+            splitCount: tb.panes,
+            pane: agentPane,
+            meta: metaAgents[addr],
+            status: tb.status,
+            prSummary: rollupSpacePrs(tabAgents, metaAgents),
+            onClick: select,
+          }),
+        ];
+      }
+      // A split tab with several conversations: one row per conversation pane.
+      return convs.map(({ p, title }, i) =>
+        this.tabRow(t, w, {
+          id: `pane-${p.pane}`,
+          on,
+          bright: on && p.focused,
+          title,
+          splitCount: i === 0 ? tb.panes : 0,
+          indent: i > 0,
+          pane: p,
+          meta: metaAgents[ags.find((a) => a.pane === p.pane)?.address],
+          status: p.status,
+          prSummary: rollupSpacePrs(
+            tabAgents.filter((a) => a.pane === p.pane),
+            metaAgents,
           ),
-        )
-        .when(!hasSplits && tabCount > 1, (el) =>
-          el.child(div().flex_none().text_size(10).text_color(t.dim).child(`${tabCount}t`)),
-        )
-        .when(Boolean(prSummary), (el) => el.child(this.prPill(prSummary)));
+          onClick: () => {
+            select();
+            run("pane.focus", { pane: p.pane });
+          },
+        }),
+      );
     });
 
     return [head, ...children];
+  }
+
+  // A conversation row: status at the left (spinner working, dot unread/needs you), the program's
+  // icon, the title, and under it the model and how much context is left.
+  tabRow(t, w, r) {
+    const model = modelName(r.meta?.model);
+    const left = r.meta?.contextLeft;
+    const prog = r.pane?.program;
+    return h_flex()
+      .id(r.id)
+      .ml(16)
+      .pl(r.indent ? 22 : 6)
+      .pr(7)
+      .h(model ? 38 : 27)
+      .flex_none()
+      .gap(6)
+      .items_center()
+      .rounded_r(7)
+      .border_l(1.5)
+      .border_color(r.on ? t.accent : t.border)
+      .cursor_pointer()
+      .when(r.on, (el) => el.bg(t.selected))
+      .when(!r.on, (el) => el.hover((s) => s.bg(t.hover)))
+      .tooltip(`${w.name} · ${r.title}`)
+      .on_click(r.onClick)
+      .on_mouse_down("right", () => this.menu(w))
+      .child(h_flex().w(12).flex_none().justify_center().child(this.indicator(r.status, t)))
+      .when(Boolean(prog?.icon), (el) =>
+        el.child(prog.tint ? svg(prog.icon).size(14).flex_none().text_color(t.muted) : image(prog.icon).w(14).h(14).flex_none()),
+      )
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .gap(1)
+          .child(div().truncate().text_size(12.5).text_color(r.bright ? t.foreground : t.muted).child(r.title))
+          .when(Boolean(model), (el) =>
+            el.child(
+              h_flex()
+                .gap(4)
+                .text_size(10.5)
+                .text_color(t.dim)
+                .child(model)
+                .when(left != null, (el) =>
+                  el.child("·").child(div().text_color(t[left > 50 ? "ansi2" : left > 20 ? "ansi3" : "ansi1"]).child(`${left}%`)),
+                ),
+            ),
+          ),
+      )
+      .when(r.splitCount > 1, (el) =>
+        el.child(
+          h_flex()
+            .flex_none()
+            .gap(2)
+            .items_center()
+            .text_size(10)
+            .text_color(t.dim)
+            .tooltip(`${r.splitCount} split panes`)
+            .child(svg("mods/vantage-spaces/icons/split.svg").size(10).flex_none().text_color(t.dim))
+            .child(String(r.splitCount)),
+        ),
+      )
+      .when(r.status === "blocked", (el) => el.child(this.statusMark("blocked", t)))
+      .when(Boolean(r.prSummary), (el) => el.child(this.prPill(r.prSummary)));
+  }
+
+  indicator(st, t) {
+    if (st === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900);
+    if (st === "blocked") return div().size(8).rounded(4).flex_none().bg(t.blocked);
+    if (st === "done") return div().size(7).rounded(4).flex_none().bg(t.done);
+    return div().size(7);
+  }
+
+  statusMark(st, t) {
+    if (st === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900);
+    if (st === "blocked")
+      return div()
+        .flex_none()
+        .px(5)
+        .h(15)
+        .flex()
+        .items_center()
+        .rounded(4)
+        .bg(t.blocked + "26")
+        .text_size(9.5)
+        .font_semibold()
+        .text_color(t.blocked)
+        .child("Needs you");
+    if (st === "done") return div().size(6).flex_none().rounded(3).bg(t.done);
+    return null;
+  }
+
+  nameEl(item, t) {
+    return [
+      div().min_w(0).truncate().font_medium().text_color(t.foreground).child(item.w.name),
+      item.n ? div().flex_none().text_size(10.5).text_color(t.dim).child(`#${item.n}`) : null,
+    ].filter(Boolean);
   }
 
   compact({ w }, t) {
@@ -644,17 +643,19 @@ export default class VantageSpaces extends View {
     }
     if (changed) setShared("space.colors", kept);
 
-    const items = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
+    // Spaces sharing a name get #1, #2 so they can be told apart.
+    const same = {};
+    for (const w of sp) (same[`${w.machine ?? ""}::${w.name}`] ??= []).push(w.id);
+    const nth = (w) => {
+      const ids = same[`${w.machine ?? ""}::${w.name}`];
+      return ids.length > 1 ? ids.indexOf(w.id) + 1 : 0;
+    };
+    const items = sp.map((w, i) => ({ w, i, n: nth(w), g: this.git[where(w, ps)] ?? null }));
     let contentRows;
     if (collapsed) {
       contentRows = items.map((it) => this.compact(it, t));
     } else {
-      const repoGroups = this.groupByRepo(items);
-      contentRows = repoGroups.flatMap((group) =>
-        group.items.length === 1
-          ? [this.singleRow(group.lead, t, ps, ags, metaAgents)]
-          : this.repoGroup(group, t, ps, ags, metaAgents),
-      );
+      contentRows = items.flatMap((it) => this.spaceWithTabs(it, t, ps, ags, metaAgents));
     }
 
     return v_flex()

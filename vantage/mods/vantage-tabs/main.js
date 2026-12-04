@@ -26,14 +26,15 @@ function find(node, id) {
   return null;
 }
 
-function toggleBrowser() {
+// Shows a panel-body child in the right panel, or hides the panel when it already shows it.
+function togglePanel(id) {
   const root = layout();
   const panel = find(root, "panel");
   const body = find(root, "panel-body");
-  if (!find(root, "browser")) return;
-  if (panel && !panel.hidden && body?.active === "browser") run("layout.hide", { id: "panel" });
+  if (!find(root, id)) return;
+  if (panel && !panel.hidden && body?.active === id) run("layout.hide", { id: "panel" });
   else {
-    run("layout.select", { stack: "panel-body", child: "browser" });
+    run("layout.select", { stack: "panel-body", child: id });
     run("layout.show", { id: "panel" });
   }
 }
@@ -65,7 +66,8 @@ export default class VantageTabs extends View {
     if (!checking()) {
       cx.spawn(async (cx) => {
         for (;;) {
-          if ((await nextCommand()) === "browser") toggleBrowser();
+          const c = await nextCommand();
+          if (c === "browser" || c === "todo" || c === "timeline") togglePanel(c);
           cx.notify();
         }
       });
@@ -163,9 +165,12 @@ export default class VantageTabs extends View {
         .child(label);
 
     const item = (c, i) => {
-      const lead = ps.find((p) => p.tab === c.id && p.program?.agent) ?? ps.find((p) => p.tab === c.id);
+      // A split tab is named by its focused conversation, with +N for the others.
+      const convs = ps.filter((p) => p.tab === c.id && p.program?.agent);
+      const lead = convs.find((p) => p.focused) ?? convs[0] ?? ps.find((p) => p.tab === c.id);
       const program = lead?.program;
       const name = resolveTabLabel(c, lead, metaAgents);
+      const others = c.named ? 0 : convs.length - 1;
       return h_flex()
         .id(`tab-${c.id}`)
         .h(26)
@@ -209,6 +214,11 @@ export default class VantageTabs extends View {
           el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)),
         )
         .child(div().max_w(210).truncate().child(c.zoomed ? `${name} Z` : name))
+        .when(others > 0, (el) =>
+          el
+            .tooltip(convs.map((p) => resolveTabLabel({}, p, metaAgents)).join("\n"))
+            .child(div().flex_none().px(4).rounded(4).bg(t.hover).text_size(10.5).text_color(t.dim).child(`+${others}`)),
+        )
         .when(c.status === "working", (el) =>
           el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)),
         )
@@ -240,7 +250,9 @@ export default class VantageTabs extends View {
     const panel = find(root, "panel");
     const body = find(root, "panel-body");
     const hasBrowser = Boolean(find(root, "browser"));
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), ...(hasBrowser ? ["browser"] : [])];
+    // Optional Over9k panels (over9k-todos, over9k-prompts) when the layout has todo/timeline blocks.
+    const extras = ["todo", "timeline"].filter((id) => find(root, id));
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), ...(hasBrowser ? ["browser"] : []), ...extras];
     this.syncPanel(space, panel, body, enabled);
 
     const panelButton = (id, label, iconPath) => {
@@ -306,6 +318,8 @@ export default class VantageTabs extends View {
       .when(enabled.includes("files"), (el) => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), (el) => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(hasBrowser, (el) => el.child(panelButton("browser", "Browser", "mods/browser/globe.svg")))
+      .when(extras.includes("todo"), (el) => el.child(panelButton("todo", "To-do", "mods/workspace-chrome/check.svg")))
+      .when(extras.includes("timeline"), (el) => el.child(panelButton("timeline", "Timeline", "mods/over9k-prompts/timeline.svg")))
       .when(w?.buttons, (el) =>
         el
           .child(iconButton("minimize", "−", () => run("window.minimize")))
