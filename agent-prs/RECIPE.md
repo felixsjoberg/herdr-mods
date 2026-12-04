@@ -16,4 +16,4 @@ Runs `mods/vantage-agents/sync-agents-meta.py` (off the UI thread every 45s whil
 
 ## Integration
 
-Point your layout's `agents` block to `"mod": "vantage-agents"`. Results are also published to `shared("vantage.agentsMeta")` for companion Spaces/Tabs mods.
+Point your layout's `agents` block to `"mod": "vantage-agents"`. Results are also published to `shared("vantage.agentsMeta")` for companion Spaces/Tabs mods: per agent `title`, `prs`, and for Claude Code `model` and `contextLeft` (percent of the context window left, from `~/.claude/sessions/<pid>.json` and the session transcript's last reply; 1M window for 5.x models, else 200k).

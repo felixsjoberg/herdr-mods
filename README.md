@@ -1,6 +1,6 @@
 # Herdr Mods
 
-Layouts and mods for [Herdr App](https://herdr.dev) built for running many parallel coding agents (**Claude Code**, **Antigravity**, **Codex**) with live GitHub PR visibility and clean repository grouping.
+Layouts and mods for [Herdr App](https://herdr.dev) built for running many parallel coding agents (**Claude Code**, **Antigravity**, **Codex**) with live GitHub PR visibility, per-conversation status, model and context.
 
 Pick the full **Vantage** layout, or drop individual mods into your own layout — ask your coding agent to add any folder below.
 
@@ -10,10 +10,12 @@ Pick the full **Vantage** layout, or drop individual mods into your own layout �
 
 [<img src="vantage/preview.png" width="760" alt="Vantage layout">](vantage/)
 
-A dark, card-based workspace layout (**Aura Soft Dark** theme included) combining a glass pill top bar with labeled panel toggles, repo-grouped **Spaces**, and Claude Code-style GitHub **PR status badges** directly on every **Agent** row.
+A dark, card-based workspace layout (**Aura Soft Dark** theme included) combining a glass pill top bar with labeled panel toggles, **Spaces** that list every conversation, and Claude Code-style GitHub **PR status badges** directly on every **Agent** row.
 
 - **Glass pill top bar (`vantage-tabs`):** rounded top bar with icon + real task title tabs, `+`, and labeled `Files` / `Changes` (plus optional `Browser`) buttons.
-- **Repo-grouped Spaces (`vantage-spaces`):** multiple spaces in the same repository collapse under one repo header with branch status, split-pane (`◫ N`) / multi-tab counts, rolled-up PR badges, and a `+` button to open a new tab inside that repo.
+- **Spaces (`vantage-spaces`):** one entry per space with its tabs (and each conversation of a split tab) underneath: status at the left, task title, model and context left (`Opus 5.5 · 75%`), branch pill, PR badges, and a `+` button for a new tab in that space.
+- **Pane headers (`vantage-pane`):** each pane is named by its own conversation, so both sides of a split are clear.
+- **Toasts (`vantage-toast`):** Herdr's bottom-right alert names the conversation, says Needs you / Done, and shows the agent's question or how its reply began.
 - **Agents with PR badges (`vantage-agents`):** real task titles (Claude Code session titles + Antigravity local conversation titles), green/purple PR count badges (green = open, purple = all merged, red dot = failing CI), and a clickable PR popover to jump straight to GitHub.
 - **Theme included:** ships with `themes/aura-soft-dark.json` (light mode falls back to `paper`).
 
@@ -41,7 +43,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/felixs
 
 [<img src="repo-spaces/preview.png" width="320" alt="Repo Spaces sidebar mod">](repo-spaces/)
 
-Standalone **Spaces** sidebar mod that groups duplicate spaces sharing the same repository under a single collapsible repo header, showing task subtitles, split-pane indicators, rolled-up PR badges (when paired with `vantage-agents`), and a `+` button to add a tab inside that repo.
+Standalone **Spaces** sidebar mod: one entry per space, its tabs and each split conversation listed underneath with status, task title, model and context left (with `vantage-agents`), PR badges, and a `+` button for a new tab.
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/felixsjoberg/herdr-mods/tree/main/repo-spaces

@@ -2,7 +2,7 @@
 
 ![Repo Spaces](preview.png)
 
-Standalone **Spaces** sidebar mod for Herdr App that groups multiple spaces in the same repository under a single collapsible repo header, displays task subtitles, split-pane (`◫ N`) and multi-tab (`Nt`) indicators, rolled-up PR badges (when paired with `vantage-agents`), and a `+` button to add a tab inside that repo.
+Standalone **Spaces** sidebar mod for Herdr App. Every space is its own entry (spaces in the same repo stay separate, numbered `#1`, `#2` when their names repeat). Under each space header (avatar, name, git branch pill, tab count, `+` new tab, fold chevron) it lists the space's tabs, and a tab split into several agent panes lists one row per conversation. Each row shows the agent's status on the left (spinner while working, a dot when it finished unseen or needs you), the program icon and the real task title; with `vantage-agents` also the model and context left (`Opus 5.5 · 75%`) and PR badges.
 
 ## Install
 
